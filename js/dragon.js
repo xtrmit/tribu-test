@@ -103,13 +103,16 @@
     const soigneRecemment = (E.last.soigner || 0) > now - 4 * H;
     const besoins = [];
     if (!E.nuit) {
-      if ((hierMauvais && !soigneAuj) || (sansManger >= 9 && E.proprete < 50 && !soigneRecemment)) besoins.push('malade');
+      // v0.16.7 : il couve aussi quelque chose quand ses soins du jour sont en retard (aucun après 11 h, un seul après 17 h).
+      const soinsEnRetard = (h >= 11 && soigneAuj === 0) || (h >= 17 && soigneAuj < 2);
+      if ((hierMauvais && !soigneAuj) || soinsEnRetard || (sansManger >= 9 && E.proprete < 50 && !soigneRecemment)) besoins.push('malade');
       if (E.repas < 2 && sansManger >= 3) besoins.push('affame');
-      if (E.sorties < 4 && depuisSortie >= 3) besoins.push('besoin');
+      if (E.sorties < 4 && depuisSortie >= 2) besoins.push('besoin');   // v0.16.7 : dès 2 h sans sortie (au lieu de 3 h)
       if (E.proprete < 50) besoins.push('sale');
     }
     E.besoins = besoins;
-    E.humeur = E.nuit ? 'endormi' : besoins[0] || 'content';
+    // v0.16.7 : quand plusieurs besoins se cumulent, il les montre à tour de rôle (un par minute), pas seulement le plus urgent.
+    E.humeur = E.nuit ? 'endormi' : besoins.length ? besoins[Math.floor(now / 60000) % besoins.length] : 'content';
     return E;
   }
 
