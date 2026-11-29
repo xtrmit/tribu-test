@@ -166,8 +166,8 @@
   const svg = k => `<svg viewBox="0 0 24 24" aria-hidden="true">${IC[k]}</svg>`;
   let E = null;
 
-  function scene(badge, extra) {
-    return `<div class="dg-stage"><video id="dgLoop" muted playsinline loop autoplay></video><video id="dgTop" class="dg-top" muted playsinline></video>${badge || ''}${extra || ''}</div>`;
+  function scene(badge, extra, cls) {
+    return `<div class="dg-stage${cls ? ' ' + cls : ''}"><video id="dgLoop" muted playsinline loop autoplay></video><video id="dgTop" class="dg-top" muted playsinline></video>${badge || ''}${extra || ''}</div>`;
   }
   function vueOeuf() {
     const n = E.dejaChauffe.length;
@@ -193,18 +193,14 @@
     const sous = E.vac ? 'Mode vacances' : 'Il est ' + hm(E.now);
     const nomInfo = !sondage ? `<button class="dg-link" data-dg="nommer">Lui trouver un nom →</button>`
       : (votes.length < ORDRE.length ? `<button class="dg-link" data-dg="chat">Sondage du nom en cours · ${votes.length}/${ORDRE.length} votes →</button>` : '');
-    return `<div class="dg-name"><b>${nomL}</b><span class="muted">${sous}</span></div>${nomInfo}
-      <div class="dg-ages">${AGES.map((a, i) => `<span class="${i < E.age ? 'past' : i === E.age ? 'now' : ''}">${i < E.age ? '✓ ' : ''}${a.n}</span>`).join('')}</div>
-      ${scene(`<span class="dg-mood">${emo} ${lbl}</span>`, E.nuit ? '<span class="dg-zz">Nuit · besoins en pause</span>' : E.vac ? '<span class="dg-zz">Vacances · tout est en pause</span>' : '')}
+    // Disposition « sur la scène » (v0.16.6) : jauges en pastilles en haut à droite, boutons en bas de la vidéo.
+    const jauge = (n, v, max) => `<div class="dg-pill"><span>${n}</span>${bar(v, max)}</div>`;
+    const pills = E.nuit || E.vac ? '' : `<div class="dg-ov dg-pills">${jauge('Repas', E.repas, 2)}${jauge('Sorties', E.sorties, 4)}${jauge('Soins', E.soins, 2)}${jauge('Propreté', E.proprete, 100)}${jauge('Bonheur', E.bonheur, 100)}</div>`;
+    const acts = `<div class="dg-ov dg-acts">${ACTIONS.map(([k, l]) => { const d = bloque ? '' : dispo(E, k); return `<button class="dg-act${hot === k && !d && !bloque ? ' hot' : ''}" data-dg="${k}"${bloque || d ? ' disabled' : ''} aria-label="${l}${d ? ' (' + d + ')' : ''}">${svg(k)}<span>${l}</span></button>`; }).join('')}</div>`;
+    return `${scene(`<span class="dg-mood">${emo} ${lbl}</span>`, (E.nuit ? '<span class="dg-zz">Nuit · besoins en pause</span>' : E.vac ? '<span class="dg-zz">Vacances · tout est en pause</span>' : '') + pills + acts, 'b')}
       ${croissance()}
-      <div class="dg-needs">
-        <div class="dg-need"><div class="l"><span>Repas</span><span>${E.repas}/2</span></div>${bar(E.repas, 2)}</div>
-        <div class="dg-need"><div class="l"><span>Sorties</span><span>${E.sorties}/4</span></div>${bar(E.sorties, 4)}</div>
-        <div class="dg-need"><div class="l"><span>Soins</span><span>${E.soins}/2</span></div>${bar(E.soins, 2)}</div>
-        <div class="dg-need"><div class="l"><span>Propreté</span><span>${E.proprete} %</span></div>${bar(E.proprete, 100)}</div>
-        <div class="dg-need wide"><div class="l"><span>Bonheur</span><span>${E.bonheur} %</span></div>${bar(E.bonheur, 100)}</div>
-      </div>
-      <div class="dg-acts">${ACTIONS.map(([k, l]) => { const d = bloque ? '' : dispo(E, k); return `<button class="dg-act${hot === k && !d && !bloque ? ' hot' : ''}" data-dg="${k}"${bloque || d ? ' disabled' : ''}>${svg(k)}<span>${l}</span>${d ? `<small>${d}</small>` : ''}</button>`; }).join('')}</div>
+      <div class="dg-name"><b>${nomL}</b><span class="muted">${sous}</span></div>${nomInfo}
+      <div class="dg-ages">${AGES.map((a, i) => `<span class="${i < E.age ? 'past' : i === E.age ? 'now' : ''}">${i < E.age ? '✓ ' : ''}${a.n}</span>`).join('')}</div>
       ${E.nuit ? '<p class="muted center dg-gap">Il dort : on le laisse tranquille jusqu\'à 7 h.</p>' : ''}
       <h2 class="h3 dg-gap">Ses âges</h2>
       <div class="dg-album">${AGES.map((a, i) => i <= E.age ? `<div><img src="${DIR}${a.vig}.jpg" alt="">${a.n}</div>` : `<div><span class="lock">?</span>${a.n}</div>`).join('')}</div>
@@ -266,8 +262,9 @@
       const tmp = document.createElement('div'); tmp.innerHTML = html;
       const st = box.querySelector('.dg-stage'), nst = tmp.querySelector('.dg-stage');
       if (st && nst && nst.querySelector('video')) {
-        st.querySelectorAll('.dg-mood,.dg-zz').forEach(x => x.remove());
-        nst.querySelectorAll('.dg-mood,.dg-zz').forEach(x => st.appendChild(x));
+        st.querySelectorAll('.dg-mood,.dg-zz,.dg-ov').forEach(x => x.remove());
+        nst.querySelectorAll('.dg-mood,.dg-zz,.dg-ov').forEach(x => st.appendChild(x));
+        st.className = nst.className;
         [...box.children].forEach(c => { if (c !== st) c.remove(); });
         let avant = true;
         [...tmp.children].forEach(c => { if (c.classList.contains('dg-stage')) { avant = false; return; } if (avant) box.insertBefore(c, st); else box.appendChild(c); });
@@ -426,7 +423,11 @@
     if (k === 'test-eclore') { Sync.put('dragon', 'dragon:courant', Object.assign({}, D, { eclos: Date.now() - 60e3 })); toast('Test : éclosion forcée'); return; }
     if (k === 'test-jours') { Sync.put('dragon', 'dragon:courant', Object.assign({}, D, { bonus: (+D.bonus || 0) + PALIER })); toast('Test : +30 bons jours'); return; }
     if (k === 'evoapercu') { evolution(Math.max(0, E.age - 1), Math.max(1, E.age), true); return; }
-    if (RG[k]) { const c = pre() + CLIP[k](); soin(k); toast(MOTS[k]); jouer(c); }
+    if (RG[k]) {
+      const c = pre() + CLIP[k](); soin(k); toast(MOTS[k]);
+      // Besoin de sortir (v0.16.5) : il se soulage, puis on le voit vraiment partir en balade et revenir.
+      if (c === pre() + 'caca') jouer(c, () => setTimeout(() => jouer(pre() + 'sortir'), 50)); else jouer(c);
+    }
   }
   $('dragon').addEventListener('click', onClick);
   $('todayDragon').addEventListener('click', onClick);
