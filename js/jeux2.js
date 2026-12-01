@@ -39,12 +39,15 @@
     marque(e, r) { return `<span class="j-disc ${r === 'w' ? 'rouge' : 'bleu'}"></span>`; },
     statut(e, c) { if (c.aMoi) return 'À toi : touche une colonne'; },
     vue(e, c) {
-      const anim = p4Vu[e.p.uid] !== e.cs.length ? e.last : -1; p4Vu[e.p.uid] = e.cs.length;
+      // v0.17.0 : la grille est souvent redessinée juste après un coup (synchronisation) : on poursuit la chute au lieu de la couper.
+      const vu = p4Vu[e.p.uid];
+      if (!vu || vu.n !== e.cs.length) p4Vu[e.p.uid] = { n: e.cs.length, t: vu ? Date.now() : 0 };
+      const ecoule = Date.now() - p4Vu[e.p.uid].t, anim = ecoule < 900 ? e.last : -1;
       const libre = col => !e.g[col];
       return `<div class="p4-arrows">${Array.from({ length: W }, (_, col) => `<span class="${c.aMoi && libre(col) ? 'on' : ''}">▼</span>`).join('')}</div>
         <div class="p4"><div class="p4-grid">${e.g.map((v, i) => {
           const r = Math.floor(i / W);
-          return `<div class="p4-cell${e.gagne && e.gagne.cells.indexOf(i) >= 0 ? ' win' : ''}" data-c="${i % W}">${v ? `<i class="${v === e.d.w ? 'rouge' : 'bleu'}${i === anim ? ' drop' : ''}" style="--from:calc(${-(r + 1)} * (100% + 6px) * 1.14);--dur:${(0.25 + r * 0.07).toFixed(2)}s"></i>` : ''}</div>`;
+          return `<div class="p4-cell${e.gagne && e.gagne.cells.indexOf(i) >= 0 ? ' win' : ''}" data-c="${i % W}">${v ? `<i class="${v === e.d.w ? 'rouge' : 'bleu'}${i === anim ? ' drop' : ''}" style="--from:calc(${-(r + 1)} * (100% + 6px) * 1.14);--dur:${(0.25 + r * 0.07).toFixed(2)}s${i === anim ? ';animation-delay:-' + ecoule + 'ms' : ''}"></i>` : ''}</div>`;
         }).join('')}</div></div>`;
     },
     clic(ev, e, c) {

@@ -94,5 +94,5 @@ const BASE = '<path d="M24 80 h52 a4 4 0 0 1 4 4 v4 a3 3 0 0 1 -3 3 h-54 a3 3 0 
     return s;
   }
   const enEchec = s => attacked(s.b, kingSq(s.b, s.turn), s.turn === 'w' ? 'b' : 'w');
-  window.Echecs = { start, legal, play, rejouer, kingSq, enEchec, svg, sqName };
+  window.Echecs = { start, legal, play, rejouer, kingSq, enEchec, svg, sqName, pseudo, apply, attacked };
 })();

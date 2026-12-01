@@ -651,3 +651,11 @@ body.in-partie main > .screen{display:none !important}
 .dg-grow.pret .l{color:#8A5A00}
 .dg-evobtn{width:100%;margin-top:10px}
 @keyframes dgpret{50%{box-shadow:0 0 18px 2px rgba(242,196,109,.7)}}
+
+/* Parties contre le dragon (v0.17.0) */
+.m-ia{--mb:#D7ECF7;--mi:#2C6E99}
+.av.m-ia{background:url(../dragon/vignette.jpg) center/cover;color:transparent!important;font-size:0}
+.df-think{display:inline-flex;gap:3px;margin-left:6px;vertical-align:middle}
+.df-think i{width:5px;height:5px;border-radius:50%;background:var(--accent);animation:dfth 1s infinite}
+.df-think i:nth-child(2){animation-delay:.15s}.df-think i:nth-child(3){animation-delay:.3s}
+@keyframes dfth{0%,100%{opacity:.2}50%{opacity:1}}

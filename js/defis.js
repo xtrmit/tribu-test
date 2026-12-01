@@ -9,11 +9,26 @@
 (function () {
   'use strict';
   const JOUR = 86400000, DELAI = 7 * JOUR;
-  const memb = id => MEMBRES[id] || { nom: id || '?', ini: '?' };
+  const memb = id => (id === IA_ID ? { nom: nomDragon(), ini: '🐉' } : MEMBRES[id] || { nom: id || '?', ini: '?' });
   const avatar = id => `<span class="av sm m-${esc(id)}">${esc(memb(id).ini)}</span>`;
   const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
   const noms = l => { const n = l.map(m => memb(m).nom); return n.length > 1 ? n.slice(0, -1).join(', ') + ' et ' + n[n.length - 1] : n[0] || ''; };
   const JEUX = {}, ORDRE_JEUX = [];
+  // Parties contre le dragon (v0.17.0) : gardées sur ce téléphone seulement, jamais envoyées au serveur.
+  const IA_ID = 'ia', IAS = {}, ENVK = 'tribu.' + (window.TRIBU_ENV || 'local') + '.';
+  const NIVEAUX = [['facile', 'Facile'], ['moyen', 'Moyen'], ['difficile', 'Difficile']];
+  const DESC_NIV = { facile: 'Il fait des erreurs : idéal pour les plus jeunes.', moyen: 'Il voit les coups évidents et ne se laisse pas piéger facilement.', difficile: 'Il réfléchit plusieurs coups à l\'avance. Bonne chance !' };
+  const nomNiv = n => (NIVEAUX.find(x => x[0] === n) || ['', ''])[1];
+  let solo = null; try { solo = JSON.parse(localStorage.getItem(ENVK + 'solo') || 'null'); } catch (e) {}
+  const saveSolo = () => { try { if (solo) localStorage.setItem(ENVK + 'solo', JSON.stringify(solo)); else localStorage.removeItem(ENVK + 'solo'); } catch (e) {} };
+  const estSolo = p => !!(p && p.data && p.data.solo);
+  function vignetteDragon() {   // l'avatar du dragon suit son âge
+    let a = 0; try { const e = window.TribuDragon && window.TribuDragon.etat(); a = (e && e.age) || 0; } catch (x) {}
+    const f = ['vignette', 'vignette-ado', 'vignette-adulte'][a] || 'vignette';
+    let st = document.getElementById('iaCss'); if (!st) { st = document.createElement('style'); st.id = 'iaCss'; document.head.appendChild(st); }
+    const css = `.av.m-ia{background-image:url(dragon/${f}.jpg)}`; if (st.textContent !== css) st.textContent = css;
+  }
+  function nomDragon() { try { const e = window.TribuDragon && window.TribuDragon.etat(); if (e && e.nom) return e.nom; } catch (x) {} return 'Le dragon'; }
   let D = { defis: [], reps: [], parties: [], coups: [] };
   let vue = null, dernierVu = {};
 
@@ -21,6 +36,11 @@
   async function load() {
     const [defis, reps, parties, coups] = await Promise.all(['defi', 'repdefi', 'partie', 'coup'].map(k => Sync.all(k)));
     D = { defis, reps, parties, coups };
+    vignetteDragon();
+    if (solo && solo.p && joueursDe(solo.p.data).indexOf(me()) >= 0) {
+      D.parties = parties.concat([solo.p]);
+      D.coups = coups.concat(solo.coups.map(c => ({ uid: 'coup:' + solo.p.uid + ':' + c.n, data: c })));
+    }
   }
   const coupsDe = pid => D.coups.filter(c => c.data.p === pid).map(c => c.data).sort((a, b) => a.n - b.n);
   const joueursDe = d => d.joueurs || [d.w, d.b];
@@ -32,7 +52,7 @@
     let fin = d.fin || r.fin || null;
     const actifs = joueursDe(d).filter(m => (d.quitte || []).indexOf(m) < 0);
     if (!fin && d.joueurs && !(G && G.equipe) && actifs.length <= 1) fin = { type: 'abandon', gagnant: actifs[0] || null };
-    if (!fin && r.trait && Date.now() - last > DELAI) {
+    if (!fin && r.trait && !d.solo && Date.now() - last > DELAI) {
       fin = d.joueurs ? { type: 'temps', gagnants: actifs.filter(m => m !== r.trait) } : { type: 'temps', gagnant: r.trait === d.w ? d.b : d.w };
       fin.derive = true;
     }
@@ -43,7 +63,7 @@
   const reponses = x => { const o = {}; D.reps.filter(r => r.data.d === x.uid).forEach(r => { o[r.auteur] = r.data.r; }); return o; };
   const invites = x => x.data.invites || [x.data.a];
   const enAttente = x => x.data.statut === 'attente' && Date.now() - x.data.at < DELAI && !D.parties.some(p => p.data.defi === x.uid);
-  const partieActive = m => D.parties.map(etat).find(e => !e.fin && joue(e.p, m)) || null;
+  const partieActive = m => D.parties.filter(p => !estSolo(p)).map(etat).find(e => !e.fin && joue(e.p, m)) || null;
   const defiEnvoye = m => D.defis.find(x => x.data.de === m && enAttente(x)) || null;
   const defisRecus = m => D.defis.filter(x => enAttente(x) && invites(x).indexOf(m) >= 0 && !reponses(x)[m]);
   const accepteEnAttente = m => D.defis.find(x => x.data.invites && enAttente(x) && reponses(x)[m] === 'oui') || null;
@@ -80,47 +100,59 @@
       const tag = e.libre ? 'En cours' : e.trait ? (aMoi ? 'À toi' : 'À ' + esc(memb(e.trait).nom)) : prep ? 'À toi' : 'En préparation';
       lignes.push(`<button class="df-line df-open" data-open="${esc(e.p.uid)}"><span class="df-ico">${e.G ? e.G.ico : '🎲'}</span><span class="grow"><b>${esc(nomJeu(e.d.jeu))} avec ${esc(noms(autres))}</b><span class="muted df-sub">${e.ncoups} coup${e.ncoups > 1 ? 's' : ''} · dernier ${ago(e.last)}</span></span><span class="df-tag${aMoi || prep || e.libre ? ' on' : ''}">${tag}</span></button>`);
     }
-    D.parties.map(etat).filter(x => !x.fin && !joue(x.p, moi)).forEach(x => {
+    const so = D.parties.find(estSolo), xs = so && etat(so);
+    if (xs && !xs.fin) {
+      const aMoi = xs.trait === moi || (xs.aPreparer && xs.aPreparer.indexOf(moi) >= 0);
+      lignes.push(`<button class="df-line df-open" data-open="${esc(so.uid)}"><span class="df-ico">${xs.G ? xs.G.ico : '🎲'}</span><span class="grow"><b>${esc(nomJeu(xs.d.jeu))} contre ${esc(nomDragon())}</b><span class="muted df-sub">Niveau ${esc(nomNiv(xs.d.niv).toLowerCase())} · ${xs.ncoups} coup${xs.ncoups > 1 ? 's' : ''}</span></span><span class="df-tag${aMoi ? ' on' : ''}">${aMoi ? 'À toi' : 'En cours'}</span></button>`);
+    }
+    D.parties.filter(p => !estSolo(p)).map(etat).filter(x => !x.fin && !joue(x.p, moi)).forEach(x => {
       lignes.push(`<button class="df-line df-open" data-open="${esc(x.p.uid)}"><span class="df-ico">👀</span><span class="grow"><b>${esc(noms(joueursDe(x.d)))}</b><span class="muted df-sub">${esc(nomJeu(x.d.jeu))} · regarder la partie</span></span></button>`);
     });
     const sc = {};
-    D.parties.forEach(p => { const x = etat(p); if (!x.fin || x.fin.derive) return; gagnantsDe(x.fin).forEach(g => { const j = p.data.jeu; sc[j] = sc[j] || {}; sc[j][g] = (sc[j][g] || 0) + 1; }); });
+    D.parties.forEach(p => { if (estSolo(p)) return; const x = etat(p); if (!x.fin || x.fin.derive) return; gagnantsDe(x.fin).forEach(g => { const j = p.data.jeu; sc[j] = sc[j] || {}; sc[j][g] = (sc[j][g] || 0) + 1; }); });
     const scores = ORDRE_JEUX.filter(j => sc[j]).map(j => {
       const cl = Object.keys(sc[j]).sort((a, b) => sc[j][b] - sc[j][a]);
       return `<div class="df-score">${esc(JEUX[j].nom)} : ${cl.map((m, i) => (i === 0 ? '🏆 ' : '') + esc(memb(m).nom) + ' ' + sc[j][m]).join(' · ')}</div>`;
     }).join('');
     box.innerHTML = `<div class="card df-card"><div class="df-kick">Défis et parties</div>
       ${lignes.join('') || '<p class="muted df-sub">Aucune partie en cours. Lance un défi à quelqu\'un de la tribu !</p>'}
-      ${occupe(moi) ? '' : '<button class="primary df-launch" data-launch>Lancer un défi</button>'}
+      <button class="primary df-launch" data-launch>Lancer un défi</button>
       ${scores}</div>`;
   }
 
   /* ---------- Lancer, accepter, refuser ---------- */
   function lancer(jeuInit, quiInit) {
-    const moi = me();
-    if (occupe(moi)) { toast('Tu as déjà une partie ou un défi en cours'); return; }
+    const moi = me(), moiOccupe = occupe(moi);
     const autres = ORDRE.filter(m => m !== moi);
     let jeu = JEUX[jeuInit] ? jeuInit : ORDRE_JEUX[0];
-    let qui = [].concat(quiInit || []).filter(m => !occupe(m));
-    if (!qui.length) { const l = autres.find(m => !occupe(m)); if (l) qui = [l]; }
-    let coul = 'hasard', opts = {};
+    let qui = [].concat(quiInit || []).filter(m => m === IA_ID || !occupe(m));
+    if (moiOccupe) qui = [IA_ID];
+    if (!qui.length) { const l = autres.find(m => !occupe(m)); qui = [l || IA_ID]; }
+    let coul = 'hasard', opts = {}, niv = 'moyen';
+    try { niv = localStorage.getItem(ENVK + 'soloNiv') || 'moyen'; } catch (e) {}
+    const peutIA = j => !!IAS[j];
     const draw = () => {
-      const G = JEUX[jeu], max = G.multi ? G.multi - 1 : 1;
+      const contreIA = qui[0] === IA_ID;
+      if (contreIA && !peutIA(jeu)) jeu = ORDRE_JEUX.find(peutIA) || jeu;
+      const G = JEUX[jeu], A = IAS[jeu], max = contreIA ? 1 : G.multi ? G.multi - 1 : 1;
       if (qui.length > max) qui = qui.slice(0, max);
       if (G.lancement && G.lancement.defaut) opts = Object.assign({}, G.lancement.defaut, opts);
       openSheet('Lancer un défi', `
-      <div class="df-games">${ORDRE_JEUX.map(j => `<button class="df-game${j === jeu ? ' on' : ''}" data-j="${j}"><b>${JEUX[j].ico}</b>${esc(JEUX[j].nom)}</button>`).join('')}</div>
+      <div class="df-games">${ORDRE_JEUX.map(j => { const non = contreIA && !peutIA(j); return `<button class="df-game${j === jeu ? ' on' : ''}" data-j="${j}" ${non ? 'disabled' : ''}><b>${JEUX[j].ico}</b>${esc(JEUX[j].nom)}${non ? '<i>entre humains</i>' : ''}</button>`; }).join('')}</div>
       <p class="label">${max > 1 ? (G.equipe ? 'Qui devine ? (1 à ' + max + ' personnes)' : 'Avec qui ? (1 à ' + max + ' personnes)') : 'Qui veux-tu défier ?'}</p>
-      <div class="df-chips">${autres.map(m => { const o = occupe(m); return `<button class="df-chip${qui.indexOf(m) >= 0 ? ' on' : ''}" data-m="${m}" ${o ? 'disabled' : ''}>${avatar(m)}${esc(memb(m).nom)}${o ? ' · déjà en partie' : ''}</button>`; }).join('')}</div>
-      <p class="note">Une seule partie à la fois par personne.${max > 1 ? ' La partie démarre quand tout le monde a répondu.' : ''}</p>
-      ${G.equipe ? '' : `<p class="label">${G.couleur ? 'Ta couleur' : 'Qui commence ?'}</p>
+      <div class="df-chips">${autres.map(m => { const o = occupe(m); return `<button class="df-chip${qui.indexOf(m) >= 0 ? ' on' : ''}" data-m="${m}" ${o || moiOccupe ? 'disabled' : ''}>${avatar(m)}${esc(memb(m).nom)}${o ? ' · déjà en partie' : ''}</button>`; }).join('')}${ORDRE_JEUX.some(peutIA) ? `<button class="df-chip${contreIA ? ' on' : ''}" data-m="${IA_ID}">${avatar(IA_ID)}${esc(nomDragon())}</button>` : ''}</div>
+      <p class="note">${moiOccupe ? 'Tu as déjà une partie en cours avec la tribu : en attendant, tu peux jouer contre ' + esc(nomDragon()) + '.' : contreIA ? 'La partie reste sur ton téléphone : personne n\'est prévenu.' : 'Une seule partie à la fois par personne.' + (max > 1 ? ' La partie démarre quand tout le monde a répondu.' : '')}</p>
+      ${contreIA ? `<p class="label">Niveau de ${esc(nomDragon())}</p><div class="seg">${NIVEAUX.map(([k, n]) => `<button class="${niv === k ? 'sel' : ''}" data-niv="${k}">${n}</button>`).join('')}</div><p class="note">${DESC_NIV[niv]}</p>` : ''}
+      ${contreIA && A && A.maitre ? `<p class="note">${esc(nomDragon())} choisit un mot secret : à toi de le deviner.</p>` : G.equipe && !contreIA ? '' : `<p class="label">${G.couleur ? 'Ta couleur' : 'Qui commence ?'}</p>
       <div class="seg">${[['hasard', 'Au hasard'], ['w', G.couleur ? 'Blancs' : 'Moi'], ['b', G.couleur ? 'Noirs' : (qui[0] && max === 1 ? esc(memb(qui[0]).nom) : 'Les autres')]].map(c => `<button class="${coul === c[0] ? 'sel' : ''}" data-c="${c[0]}">${c[1]}</button>`).join('')}</div>`}
-      ${G.lancement ? G.lancement.html(opts) : ''}
-      <button class="primary" data-send ${qui.length ? '' : 'disabled'}>Envoyer le défi</button>`, e => {
+      ${G.lancement && !contreIA ? G.lancement.html(opts) : ''}
+      <button class="primary" data-send ${qui.length ? '' : 'disabled'}>${contreIA ? 'Jouer contre ' + esc(nomDragon()) : 'Envoyer le défi'}</button>`, e => {
         const b = e.target.closest('button'); if (!b || b.disabled) return;
         if (G.lancement && G.lancement.lire) opts = Object.assign(opts, G.lancement.lire($('sheetBody')) || {});
         if (b.dataset.j) { jeu = b.dataset.j; opts = {}; draw(); }
-        else if (b.dataset.m) { const m = b.dataset.m; qui = max > 1 ? (qui.indexOf(m) >= 0 ? qui.filter(x => x !== m) : qui.concat(m)) : [m]; draw(); }
+        else if (b.dataset.m) { const m = b.dataset.m; qui = m === IA_ID || qui[0] === IA_ID || max === 1 ? [m] : (qui.indexOf(m) >= 0 ? qui.filter(x => x !== m) : qui.concat(m)); draw(); }
+        else if (b.dataset.niv) { niv = b.dataset.niv; try { localStorage.setItem(ENVK + 'soloNiv', niv); } catch (x) {} draw(); }
+        else if (b.hasAttribute('data-send') && qui[0] === IA_ID) { closeSheet(); lancerSolo(jeu, niv, coul); }
         else if (b.dataset.c) { coul = b.dataset.c; draw(); }
         else if (b.dataset.opt) { opts[b.dataset.opt] = b.dataset.v; draw(); }
         else if (b.hasAttribute('data-send') && qui.length) {
@@ -133,6 +165,53 @@
       });
     };
     draw();
+  }
+  async function lancerSolo(jeu, niv, coul) {
+    const moi = me(), G = JEUX[jeu], A = IAS[jeu]; if (!G || !A) return;
+    const d = { jeu, solo: true, niv, coul, opts: {}, at: Date.now(), nulle: null, fin: null, quitte: [] };
+    const moiDabord = coul === 'w' ? true : coul === 'b' ? false : Math.random() < 0.5;
+    if (G.multi) { d.joueurs = A.maitre ? [IA_ID, moi] : moiDabord ? [moi, IA_ID] : [IA_ID, moi]; d.w = d.joueurs[0]; d.b = d.joueurs[1]; }
+    else { d.w = moiDabord ? moi : IA_ID; d.b = moiDabord ? IA_ID : moi; }
+    if (A.demarrer) d.opts = A.demarrer(niv);
+    solo = { p: { uid: 'partie:solo' + newId(), data: d }, coups: [] }; saveSolo();
+    await load(); ouvrir(solo.p.uid); renderToday();
+    const nd = nomDragon();
+    toast(A.maitre ? nd + ' a choisi son mot : à toi de deviner !' : G.couleur ? (moiDabord ? 'Tu as les blancs : à toi de commencer' : 'Tu as les noirs : ' + nd + ' commence') : moiDabord ? 'À toi de commencer' : nd + ' commence');
+  }
+  function soloAjouter(coup, uid) {
+    if (!solo) return;
+    if (uid) solo.coups = solo.coups.filter(c => c.n !== coup.n);
+    solo.coups.push(coup); saveSolo();
+  }
+  async function apresCoupSolo() {
+    await load();
+    const p = D.parties.find(estSolo); if (!p) return;
+    const x = etat(p);
+    if (x.naturel) await terminer(x, x.fin);
+    if (vue) renderVue(); renderToday();
+    tourIA();
+  }
+  // Le dragon joue : petit temps de réflexion « humain », puis son coup.
+  let iaCle = '';
+  function tourIA() {
+    const p = D.parties.find(estSolo); if (!p) return;
+    const e = etat(p), A = IAS[e.d.jeu]; if (e.fin || !A) return;
+    const prep = !!(e.aPreparer && e.aPreparer.indexOf(IA_ID) >= 0);
+    if (e.trait !== IA_ID && !prep) return;
+    const cle = p.uid + ':' + e.cs.length + (prep ? 'p' : '');
+    if (iaCle === cle) return; iaCle = cle;
+    const niv = e.d.niv, attente = prep ? 300 : (niv === 'difficile' ? 1000 : 650) + Math.random() * 800;
+    setTimeout(() => {
+      const q = D.parties.find(x => x.uid === p.uid); if (!q || !solo || solo.p.uid !== p.uid) return;
+      const e2 = etat(q); if (e2.fin || e2.cs.length !== e.cs.length) return;
+      let r = null; try { r = A.jouer(e2, niv, IA_ID); } catch (err) { console.error(err); }
+      if (!r) { iaCle = ''; return; }
+      const o = r.o || {}, pour = joueursDe(e2.d).find(m => m !== IA_ID) || null;
+      soloAjouter(Object.assign({ p: q.uid, n: o.n != null ? o.n : e2.cs.length, pour, at: Date.now(), txt: o.txt || 'a joué' }, r.data), o.uid);
+      if (r.dire) toast(nomDragon() + ' ' + r.dire);
+      if (!r.vite) vib([6, 30, 6]);
+      apresCoupSolo();
+    }, attente);
   }
   async function accepter(uid) {
     const x = D.defis.find(d => d.uid === uid); if (!x) return;
@@ -190,7 +269,7 @@
     if (p && JEUX[p.data.jeu] && JEUX[p.data.jeu].ouvrir) JEUX[p.data.jeu].ouvrir();
     document.body.classList.add('in-partie');
     view.hidden = false; $('main').scrollTop = 0;
-    renderVue();
+    renderVue(); tourIA();
   }
   function fermer() {
     vue = null;
@@ -215,6 +294,7 @@
         o = o || {};
         const n = o.n != null ? o.n : e.cs.length;
         const pour = o.pour !== undefined ? o.pour : this.adv;
+        if (estSolo(e.p)) { soloAjouter(Object.assign({ p: e.p.uid, n, pour: pour || null, at: Date.now(), txt: o.txt || 'a joué' }, data), o.uid); vib(8); await apresCoupSolo(); return; }
         await Sync.put('coup', o.uid || 'coup:' + e.p.uid + ':' + n, Object.assign({ p: e.p.uid, n, pour: pour || null, at: Date.now(), txt: o.txt || 'a joué' }, data));
         vib(8);
         await load();
@@ -236,9 +316,10 @@
     if (!p) { fermer(); return; }
     const e = etat(p), G = e.G, c = ctx(e), d = e.d;
     if (!G) { view.innerHTML = '<div class="df-top"><button class="link" data-act="back">‹ Accueil</button></div><p class="note">Mets Tribu à jour pour voir cette partie.</p>'; return; }
-    const statut = e.fin ? statutFin(e, c) : (G.statut && G.statut(e, c)) || (!c.role ? 'Au tour de ' + esc(memb(e.trait).nom) : c.aMoi ? 'À toi de jouer' : esc(memb(e.trait).nom) + ' réfléchit…');
-    const nulleRecue = G.nulle && !e.fin && d.nulle && d.nulle.n === e.cs.length && c.role && d.nulle.par !== c.moi;
-    const nulleEnvoyee = G.nulle && !e.fin && d.nulle && d.nulle.n === e.cs.length && d.nulle.par === c.moi;
+    const sol = estSolo(p), nulleOk = G.nulle && !sol;
+    const statut = e.fin ? statutFin(e, c) : sol && e.trait === IA_ID ? esc(nomDragon()) + ' réfléchit<span class="df-think"><i></i><i></i><i></i></span>' : (G.statut && G.statut(e, c)) || (!c.role ? 'Au tour de ' + esc(memb(e.trait).nom) : c.aMoi ? 'À toi de jouer' : esc(memb(e.trait).nom) + ' réfléchit…');
+    const nulleRecue = nulleOk && !e.fin && d.nulle && d.nulle.n === e.cs.length && c.role && d.nulle.par !== c.moi;
+    const nulleEnvoyee = nulleOk && !e.fin && d.nulle && d.nulle.n === e.cs.length && d.nulle.par === c.moi;
     let haut = '', bas = '';
     if (d.joueurs) {
       haut = `<div class="df-players">${c.joueurs.map(m => { const q = (d.quitte || []).indexOf(m) >= 0; return `<span class="df-pl m-${esc(m)}${!e.fin && e.trait === m ? ' turn' : ''}${q ? ' quit' : ''}">${avatar(m)}${esc(c.nom(m))}${G.chip ? ' · ' + G.chip(e, m, c) : ''}</span>`; }).join('')}</div>`;
@@ -248,18 +329,18 @@
       haut = joueur(h); bas = joueur(h === 'w' ? 'b' : 'w');
     }
     const autres = c.joueurs.filter(m => m !== c.moi);
-    const revanche = e.fin && c.idx >= 0 && !occupe(c.moi) && autres.every(m => !occupe(m));
-    const quitter = d.joueurs && !G.equipe;
+    const revanche = e.fin && c.idx >= 0 && (sol || (!occupe(c.moi) && autres.every(m => !occupe(m))));
+    const quitter = d.joueurs && !G.equipe && !sol;
     view.innerHTML = `
-      <div class="df-top"><button class="link" data-act="back">‹ Accueil</button><span class="muted df-sub">${esc(G.nom)}${c.idx >= 0 ? '' : ' · tu regardes'}</span></div>
+      <div class="df-top"><button class="link" data-act="back">‹ Accueil</button><span class="muted df-sub">${esc(G.nom)}${sol ? ' · niveau ' + esc(nomNiv(d.niv).toLowerCase()) : c.idx >= 0 ? '' : ' · tu regardes'}</span></div>
       ${haut}
       <div class="df-plateau">${G.vue(e, c)}</div>
       ${bas}
       <div class="df-status${e.fin ? ' fin' : ''}">${statut}</div>
       ${nulleRecue ? `<div class="df-nulle">${esc(memb(d.nulle.par).nom)} propose la nulle <button class="small acc" data-act="nulle-oui">Accepter</button><button class="small" data-act="nulle-non">Refuser</button></div>` : ''}
       ${G.pied ? G.pied(e, c) : ''}
-      ${e.fin || !c.role ? (revanche ? '<button class="primary" data-act="revanche">Revanche</button>' : '') : `<div class="df-btns">${G.nulle ? `<button class="small" data-act="nulle" ${nulleEnvoyee ? 'disabled' : ''}>${nulleEnvoyee ? 'Nulle proposée' : 'Proposer la nulle'}</button>` : ''}<button class="small" data-act="abandon">${quitter ? 'Quitter la partie' : 'Abandonner'}</button></div>`}
-      <p class="note">Tu peux quitter l'écran quand tu veux : la partie t'attend ici, et une notification te prévient quand c'est ton tour.</p>`;
+      ${e.fin || !c.role ? (revanche ? '<button class="primary" data-act="revanche">Revanche</button>' : '') : `<div class="df-btns">${nulleOk ? `<button class="small" data-act="nulle" ${nulleEnvoyee ? 'disabled' : ''}>${nulleEnvoyee ? 'Nulle proposée' : 'Proposer la nulle'}</button>` : ''}<button class="small" data-act="abandon">${quitter ? 'Quitter la partie' : 'Abandonner'}</button></div>`}
+      <p class="note">${sol ? 'Partie contre ' + esc(nomDragon()) + ' : elle reste sur ton téléphone, tu peux la reprendre quand tu veux.' : 'Tu peux quitter l\'écran quand tu veux : la partie t\'attend ici, et une notification te prévient quand c\'est ton tour.'}</p>`;
     if (e.fin && e.fin.derive && gagnantsDe(e.fin).indexOf(c.moi) >= 0) terminer(e, e.fin);
   }
   view.addEventListener('click', ev => {
@@ -271,6 +352,13 @@
       if (!p) return;
       const e = etat(p), c = ctx(e), multi = !!p.data.joueurs, equipe = !!(e.G && e.G.equipe);
       if (a === 'abandon') {
+        if (estSolo(p)) {
+          openSheet('Abandonner la partie ?', `<p class="note">${esc(nomDragon())} gagnera la partie.</p><button class="primary" data-x="oui">Abandonner</button><button class="ghost" data-x="non">Continuer à jouer</button>`, ev2 => {
+            const x = ev2.target.closest('[data-x]'); if (!x) return;
+            closeSheet(); if (x.dataset.x === 'oui') terminer(etat(p), { type: 'abandon', gagnant: IA_ID }).then(() => { renderVue(); renderToday(); });
+          });
+          return;
+        }
         const texte = !multi ? esc(memb(c.adv).nom) + ' gagnera la partie.' : equipe ? (c.idx === 0 ? 'Les devineurs gagneront la partie.' : 'L\'équipe continue sans toi.') : 'Les autres continuent sans toi.';
         openSheet(multi && !equipe ? 'Quitter la partie ?' : 'Abandonner la partie ?', `<p class="note">${texte}</p><button class="primary" data-x="oui">${multi && !equipe ? 'Quitter' : 'Abandonner'}</button><button class="ghost" data-x="non">Continuer à jouer</button>`, ev2 => {
           const x = ev2.target.closest('[data-x]'); if (!x) return;
@@ -285,7 +373,7 @@
         toast('Nulle proposée à ' + memb(c.adv).nom);
       } else if (a === 'nulle-oui') terminer(e, { type: 'nulle', gagnant: null });
       else if (a === 'nulle-non') Sync.put('partie', p.uid, Object.assign({}, p.data, { nulle: null }));
-      else if (a === 'revanche') { fermer(); lancer(p.data.jeu, c.joueurs.filter(m => m !== c.moi)); }
+      else if (a === 'revanche') { if (estSolo(p)) lancerSolo(p.data.jeu, p.data.niv, p.data.coul); else { fermer(); lancer(p.data.jeu, c.joueurs.filter(m => m !== c.moi)); } }
       else if (e.G && e.G.clic && !e.fin && c.role) e.G.clic(ev, e, c);
       return;
     }
@@ -296,6 +384,17 @@
   const finis = new Set();
   async function terminer(e, fin) {
     const p = D.parties.find(x => x.uid === e.p.uid) || e.p;
+    if (estSolo(p)) {
+      if (p.data.fin || !solo || solo.p.uid !== p.uid) return;
+      const f = { type: fin.type, t: Date.now() };
+      if (fin.gagnants) f.gagnants = fin.gagnants; else f.gagnant = fin.gagnant || null;
+      solo.p.data = Object.assign({}, solo.p.data, { nulle: null, fin: f }); saveSolo();
+      await load();
+      // Seule une victoire en difficile est annoncée à la tribu.
+      if (p.data.niv === 'difficile' && gagnantsDe(f).indexOf(me()) >= 0 && f.type !== 'abandon')
+        await Sync.put('msg', 'msg:' + me() + ':' + newId(), { t: '🏆 ' + memb(me()).nom + ' a battu ' + nomDragon() + ' ' + auxJeu(p.data.jeu) + ' (difficile) !', at: Date.now(), sys: 'jeu' });
+      return;
+    }
     if (p.data.fin || finis.has(p.uid)) return;
     finis.add(p.uid);
     const f = { type: fin.type, t: Date.now() };
@@ -329,7 +428,7 @@
     await load();
     // Défi à plusieurs dont tout le monde a répondu : le défieur (ou un participant) lance la partie.
     D.defis.filter(x => x.data.invites && enAttente(x) && (x.data.de === me() || reponses(x)[me()] === 'oui')).forEach(x => { const rep = reponses(x); if (invites(x).every(m => rep[m])) demarrer(x); });
-    renderToday();
+    renderToday(); tourIA();
     if (vue) {
       const n = coupsDe(vue).length;
       if (dernierVu[vue] != null && n > dernierVu[vue]) vib([10, 40, 10]);
@@ -340,8 +439,8 @@
   Sync.on(kinds => { if (kinds.some(k => ['defi', 'repdefi', 'partie', 'coup', 'auth', 'famille'].indexOf(k) >= 0)) refresh(); });
   setInterval(() => { if (document.visibilityState === 'visible' && S.tab === 'today' && !vue) renderToday(); }, 60000);
 
-  window.TribuJeux = { ajouter(G) { JEUX[G.id] = G; if (ORDRE_JEUX.indexOf(G.id) < 0) ORDRE_JEUX.push(G.id); } };
-  window.TribuDefis = { lancer, ouvrir };
+  window.TribuJeux = { ajouter(G) { JEUX[G.id] = G; if (ORDRE_JEUX.indexOf(G.id) < 0) ORDRE_JEUX.push(G.id); }, ia(id, A) { IAS[id] = A; } };
+  window.TribuDefis = { lancer, ouvrir, relancerIA() { load().then(() => { renderToday(); tourIA(); }); } };
 
   /* ================== Échecs ================== */
   const E = window.Echecs;
